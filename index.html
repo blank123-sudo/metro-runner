@@ -3,37 +3,41 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>3D Temple Runner - Turns & GLTF Animations</title>
+  <title>3D Temple Runner - Animated CDN Assets</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #000; }
+    body { margin: 0; padding: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background-color: #05050f; }
     #canvas-container { width: 100vw; height: 100vh; position: relative; }
     #hud {
       position: absolute; top: 20px; left: 20px; color: #fff;
-      font-size: 24px; font-weight: bold; text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
-      pointer-events: none; z-index: 10;
+      font-size: 24px; font-weight: bold; text-shadow: 2px 2px 4px rgba(0,0,0,0.9);
+      z-index: 10; pointer-events: none;
     }
     #turn-indicator {
-      position: absolute; top: 20px; right: 20px; color: #ffeb3b;
-      font-size: 22px; font-weight: bold; background: rgba(0,0,0,0.6);
-      padding: 8px 16px; border-radius: 8px; display: none; text-shadow: 1px 1px 2px #000;
-      z-index: 10;
+      position: absolute; top: 20px; right: 20px; color: #ffd700;
+      font-size: 20px; font-weight: bold; background: rgba(0,0,0,0.7);
+      padding: 10px 18px; border-radius: 8px; display: none; z-index: 10;
+      border: 1px solid #ffd700; text-shadow: 1px 1px 2px #000;
+    }
+    #loading {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      color: #00fff5; font-size: 24px; font-weight: bold; z-index: 30;
+      text-align: center; text-shadow: 0 0 10px #00fff5;
     }
     #game-over {
       display: none; position: absolute; top: 50%; left: 50%;
       transform: translate(-50%, -50%); text-align: center; color: white;
-      background: rgba(15, 15, 25, 0.95); padding: 40px; border-radius: 16px;
-      border: 2px solid #ff9800; box-shadow: 0 0 30px rgba(255, 152, 0, 0.4); z-index: 20;
+      background: rgba(10, 10, 20, 0.95); padding: 40px; border-radius: 16px;
+      border: 2px solid #ff9800; box-shadow: 0 0 30px rgba(255, 152, 0, 0.5); z-index: 20;
     }
     button {
       padding: 14px 28px; font-size: 18px; font-weight: bold; background: #ff9800;
       border: none; color: white; border-radius: 8px; cursor: pointer; margin-top: 20px;
-      transition: background 0.2s, transform 0.1s;
     }
-    button:hover { background: #e68a00; transform: scale(1.05); }
+    button:hover { background: #e68a00; }
   </style>
 
-  <!-- Import maps polyfill & Three.js ES Modules -->
+  <!-- Three.js ES Modules via CDN -->
   <script async src="https://unpkg.com/es-module-shims@1.6.3/dist/es-module-shims.js"></script>
   <script type="importmap">
     {
@@ -46,8 +50,9 @@
 </head>
 <body>
   <div id="canvas-container">
+    <div id="loading">Loading 3D Model Assets...</div>
     <div id="hud">Score: <span id="score">0</span> | Coins: <span id="coins">0</span></div>
-    <div id="turn-indicator">TURN AHEAD! Swipe Left/Right</div>
+    <div id="turn-indicator">TURN AHEAD! Swipe / Arrow Key</div>
     <div id="game-over">
       <h1>GAME OVER</h1>
       <p>Final Score: <span id="final-score">0</span></p>
@@ -60,13 +65,11 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // -----------------------------------------------------------------
-    // 1. GAME CONSTANTS & DIRECTIONAL LOGIC
-    // -----------------------------------------------------------------
-    const LANE_OFFSETS = [-2.2, 0, 2.2]; // Relative x-offset within current local coordinate frame
+    // CDN Asset URLs
+    const ROBOT_MODEL_URL = 'https://threejs.org/examples/models/gltf/RobotExpressive/RobotExpressive.glb';
+
+    const LANE_OFFSETS = [-2.2, 0, 2.2];
     const TILE_LENGTH = 12;
-    
-    // World Directions: 0: -Z (Forward), 1: +X (Right), 2: +Z (Backward), 3: -X (Left)
     const HEADINGS = [
       new THREE.Vector3(0, 0, -1),
       new THREE.Vector3(1, 0, 0),
@@ -74,36 +77,26 @@
       new THREE.Vector3(-1, 0, 0)
     ];
 
-    let headingIdx = 0; // Current world heading index (0 to 3)
-    let currentLane = 1; // 0: Left, 1: Center, 2: Right
+    let headingIdx = 0, currentLane = 1;
     let score = 0, coins = 0, gameSpeed = 0.35, isGameOver = false;
 
-    // Player State
     let isJumping = false, jumpVelocity = 0;
     let isSliding = false, slideTimer = 0;
-    let turnZoneActive = false, turnDirectionRequired = null; // 'LEFT' or 'RIGHT'
+    let turnZoneActive = false, turnDirectionRequired = null;
 
-    // Scene Positioning & Grid Tracking
     let targetRotationY = 0;
     let lastTileEndPosition = new THREE.Vector3(0, 0, 0);
     let currentTileCount = 0;
 
-    // Three.js Core Objects
     let scene, camera, renderer, clock;
-    let playerGroup, playerModel, mixer, animations = {};
-    const trackTiles = [];
-    const obstacles = [];
-    const coinMeshes = [];
+    let playerGroup, mixer, actions = {};
+    const trackTiles = [], obstacles = [], coinMeshes = [];
 
-    // -----------------------------------------------------------------
-    // 2. SCENE SETUP
-    // -----------------------------------------------------------------
     function init() {
       clock = new THREE.Clock();
-      
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x0f1026);
-      scene.fog = new THREE.FogExp2(0x0f1026, 0.015);
+      scene.background = new THREE.Color(0x0a0c1b);
+      scene.fog = new THREE.FogExp2(0x0a0c1b, 0.012);
 
       camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 150);
       
@@ -113,82 +106,78 @@
       renderer.shadowMap.enabled = true;
       document.getElementById('canvas-container').appendChild(renderer.domElement);
 
-      // Lighting
-      const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+      // Lights
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
       scene.add(ambientLight);
 
-      const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
-      dirLight.position.set(20, 40, 20);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+      dirLight.position.set(15, 30, 20);
       dirLight.castShadow = true;
       scene.add(dirLight);
 
-      // Player Container Group
+      // Player Container
       playerGroup = new THREE.Group();
-      playerGroup.position.set(0, 0, 0);
       scene.add(playerGroup);
 
-      // Load Character / Setup Procedural Fallback Mesh
-      loadPlayerModel();
+      // Load CDN 3D Robot Model
+      loadCDNModel();
 
-      // Spawn Initial Straight Track
-      for (let i = 0; i < 8; i++) {
-        spawnStraightTile();
-      }
+      // Spawn initial tracks
+      for (let i = 0; i < 8; i++) spawnStraightTile();
 
-      // Input Event Listeners
       window.addEventListener('resize', onWindowResize);
       setupControls();
-
       document.getElementById('restart-btn').addEventListener('click', resetGame);
 
-      // Main Loop
       animate();
     }
 
-    // -----------------------------------------------------------------
-    // 3. MODEL & ANIMATION LOADING
-    // -----------------------------------------------------------------
-    function loadPlayerModel() {
-      // Procedural Fallback Mesh (In case local GLTF file is omitted)
-      const geo = new THREE.CapsuleGeometry(0.5, 1.2, 4, 8);
-      const mat = new THREE.MeshStandardMaterial({ color: 0x00adb5, roughness: 0.3 });
-      const fallbackMesh = new THREE.Mesh(geo, mat);
-      fallbackMesh.position.y = 1.1;
-      fallbackMesh.castShadow = true;
-      playerGroup.add(fallbackMesh);
-      playerModel = fallbackMesh;
-
-      /* OPTIONAL: Uncomment below to load your custom GLTF / Mixamo character
+    function loadCDNModel() {
       const loader = new GLTFLoader();
-      loader.load('path/to/character.gltf', (gltf) => {
-        playerGroup.remove(fallbackMesh);
-        playerModel = gltf.scene;
-        playerModel.scale.set(0.9, 0.9, 0.9);
-        playerModel.traverse(c => { if(c.isMesh) c.castShadow = true; });
-        playerGroup.add(playerModel);
-
-        mixer = new THREE.AnimationMixer(playerModel);
-        gltf.animations.forEach(clip => {
-          animations[clip.name] = mixer.clipAction(clip);
+      loader.load(ROBOT_MODEL_URL, (gltf) => {
+        const model = gltf.scene;
+        model.scale.set(0.4, 0.4, 0.4);
+        model.rotation.y = Math.PI; // Orient model forward
+        
+        model.traverse(child => {
+          if (child.isMesh) child.castShadow = true;
         });
-        if (animations['Run']) animations['Run'].play();
+
+        playerGroup.add(model);
+
+        // Setup Animation Mixer
+        mixer = new THREE.AnimationMixer(model);
+        gltf.animations.forEach((clip) => {
+          actions[clip.name] = mixer.clipAction(clip);
+        });
+
+        // Start Running Animation from GLTF
+        if (actions['Running']) {
+          actions['Running'].play();
+        } else if (actions['Walking']) {
+          actions['Walking'].play();
+        }
+
+        document.getElementById('loading').style.display = 'none';
+      }, undefined, (err) => {
+        console.error("Error loading CDN GLTF:", err);
+        document.getElementById('loading').innerText = "Failed to load 3D model.";
       });
-      */
     }
 
-    function playAnimation(name, fadeDuration = 0.15) {
-      if (!mixer || !animations[name]) return;
-      const newAction = animations[name];
-      newAction.reset().fadeIn(fadeDuration).play();
+    function switchAnimation(actionName) {
+      if (!mixer || !actions[actionName]) return;
+      Object.keys(actions).forEach(key => actions[key].stop());
+      actions[actionName].play();
     }
 
-    // -----------------------------------------------------------------
-    // 4. PROCEDURAL TRACK & TURN GENERATION
-    // -----------------------------------------------------------------
     function spawnStraightTile() {
       const dir = HEADINGS[headingIdx];
       const tileGeo = new THREE.BoxGeometry(8, 0.4, TILE_LENGTH);
-      const tileMat = new THREE.MeshStandardMaterial({ color: (currentTileCount % 2 === 0) ? 0x222831 : 0x393e46 });
+      const tileMat = new THREE.MeshStandardMaterial({ 
+        color: (currentTileCount % 2 === 0) ? 0x1e222d : 0x282c37,
+        roughness: 0.5 
+      });
       const tile = new THREE.Mesh(tileGeo, tileMat);
 
       const tileCenter = lastTileEndPosition.clone().addScaledVector(dir, TILE_LENGTH / 2);
@@ -200,22 +189,19 @@
       lastTileEndPosition.addScaledVector(dir, TILE_LENGTH);
       currentTileCount++;
 
-      // Every 7th tile spawn a 90-degree corner junction
-      if (currentTileCount % 7 === 0) {
+      if (currentTileCount % 6 === 0) {
         spawnTurnTile();
       } else {
-        spawnObstacleOrCoin(tileCenter, dir);
+        spawnObstacleAndCoins(tileCenter, dir);
       }
     }
 
     function spawnTurnTile() {
       const dir = HEADINGS[headingIdx];
-      const isRightTurn = Math.random() > 0.5;
-      turnDirectionRequired = isRightTurn ? 'RIGHT' : 'LEFT';
+      turnDirectionRequired = Math.random() > 0.5 ? 'RIGHT' : 'LEFT';
 
-      // Square Junction Tile
       const turnGeo = new THREE.BoxGeometry(12, 0.4, 12);
-      const turnMat = new THREE.MeshStandardMaterial({ color: 0xff9800 });
+      const turnMat = new THREE.MeshStandardMaterial({ color: 0xff9800, roughness: 0.3 });
       const turnTile = new THREE.Mesh(turnGeo, turnMat);
 
       const turnCenter = lastTileEndPosition.clone().addScaledVector(dir, 6);
@@ -227,41 +213,51 @@
       trackTiles.push(turnTile);
       lastTileEndPosition.addScaledVector(dir, 6);
 
-      // Create invisible turn trigger region
       turnTile.userData.triggerBox = new THREE.Box3().setFromObject(turnTile);
     }
 
-    function spawnObstacleOrCoin(centerPos, currentDir) {
+    function spawnObstacleAndCoins(centerPos, currentDir) {
+      const perpDir = new THREE.Vector3(-currentDir.z, 0, currentDir.x);
+      
+      // Spawn Obstacle
       if (Math.random() > 0.3) {
         const lane = Math.floor(Math.random() * 3);
         const isJump = Math.random() > 0.5;
 
-        // Calculate world coordinates for selected lane
-        const perpDir = new THREE.Vector3(-currentDir.z, 0, currentDir.x); // Right vector
         const obsPos = centerPos.clone()
           .addScaledVector(perpDir, LANE_OFFSETS[lane])
           .add(new THREE.Vector3(0, isJump ? 0.6 : 1.6, 0));
 
         const obsGeo = isJump ? new THREE.BoxGeometry(2, 0.8, 0.5) : new THREE.BoxGeometry(2, 1.2, 0.5);
-        const obsMat = new THREE.MeshStandardMaterial({ color: isJump ? 0xe94560 : 0x00fff5 });
+        const obsMat = new THREE.MeshStandardMaterial({ color: isJump ? 0xef476f : 0x06d6a0, roughness: 0.2 });
         const obs = new THREE.Mesh(obsGeo, obsMat);
         obs.position.copy(obsPos);
         obs.rotation.y = targetRotationY;
-        obs.userData = { isJump, lane, headingIdx };
+        obs.userData = { isJump, lane };
         scene.add(obs);
         obstacles.push(obs);
       }
+
+      // Spawn Coins
+      if (Math.random() > 0.4) {
+        const coinLane = Math.floor(Math.random() * 3);
+        const coinPos = centerPos.clone()
+          .addScaledVector(perpDir, LANE_OFFSETS[coinLane])
+          .add(new THREE.Vector3(0, 1.2, 0));
+
+        const coinGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.1, 16);
+        const coinMat = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.8, roughness: 0.2 });
+        const coin = new THREE.Mesh(coinGeo, coinMat);
+        coin.rotation.x = Math.PI / 2;
+        coin.position.copy(coinPos);
+        scene.add(coin);
+        coinMeshes.push(coin);
+      }
     }
 
-    // -----------------------------------------------------------------
-    // 5. TURN LOGIC & INPUT HANDLING
-    // -----------------------------------------------------------------
     function executeTurn(direction) {
-      if (!turnZoneActive || turnDirectionRequired !== direction) {
-        if (!turnZoneActive) return; // Ignore turn key when not in corner zone
-      }
+      if (!turnZoneActive || turnDirectionRequired !== direction) return;
 
-      // Update Heading Vector Index
       if (direction === 'LEFT') {
         headingIdx = (headingIdx + 3) % 4;
         targetRotationY += Math.PI / 2;
@@ -272,18 +268,12 @@
 
       turnZoneActive = false;
       document.getElementById('turn-indicator').style.display = 'none';
+      currentLane = 1;
 
-      // Instantly align player position to current grid axis center
-      currentLane = 1; // Snap back to center lane on corner turns
-      
-      // Build track out along the new direction
-      for (let i = 0; i < 5; i++) {
-        spawnStraightTile();
-      }
+      for (let i = 0; i < 4; i++) spawnStraightTile();
     }
 
     function setupControls() {
-      // Keyboard Controls
       window.addEventListener('keydown', (e) => {
         if (isGameOver) return;
         const k = e.key.toLowerCase();
@@ -291,58 +281,21 @@
         if (k === 'arrowleft' || k === 'a') {
           if (turnZoneActive) executeTurn('LEFT');
           else if (currentLane > 0) currentLane--;
-        }
-        else if (k === 'arrowright' || k === 'd') {
+        } else if (k === 'arrowright' || k === 'd') {
           if (turnZoneActive) executeTurn('RIGHT');
           else if (currentLane < 2) currentLane++;
-        }
-        else if ((k === 'arrowup' || k === 'w' || k === ' ') && !isJumping) {
+        } else if ((k === 'arrowup' || k === 'w' || k === ' ') && !isJumping) {
           isJumping = true;
           jumpVelocity = 0.28;
-          playAnimation('Jump');
-        }
-        else if ((k === 'arrowdown' || k === 's') && !isSliding) {
+          switchAnimation('Jump');
+        } else if ((k === 'arrowdown' || k === 's') && !isSliding) {
           isSliding = true;
           slideTimer = 35;
-          playAnimation('Slide');
-        }
-      });
-
-      // Mobile Touch Swipes
-      let touchStartX = 0, touchStartY = 0;
-      window.addEventListener('touchstart', (e) => {
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-      });
-
-      window.addEventListener('touchend', (e) => {
-        if (isGameOver) return;
-        const dx = e.changedTouches[0].clientX - touchStartX;
-        const dy = e.changedTouches[0].clientY - touchStartY;
-
-        if (Math.abs(dx) > Math.abs(dy)) { // Horizontal Swipe
-          if (dx < -30) {
-            if (turnZoneActive) executeTurn('LEFT');
-            else if (currentLane > 0) currentLane--;
-          } else if (dx > 30) {
-            if (turnZoneActive) executeTurn('RIGHT');
-            else if (currentLane < 2) currentLane++;
-          }
-        } else { // Vertical Swipe
-          if (dy < -30 && !isJumping) {
-            isJumping = true;
-            jumpVelocity = 0.28;
-          } else if (dy > 30 && !isSliding) {
-            isSliding = true;
-            slideTimer = 35;
-          }
+          switchAnimation('Duck');
         }
       });
     }
 
-    // -----------------------------------------------------------------
-    // 6. MAIN GAME LOOP & UPDATES
-    // -----------------------------------------------------------------
     function animate() {
       requestAnimationFrame(animate);
       if (isGameOver) return;
@@ -352,58 +305,60 @@
 
       const currentDir = HEADINGS[headingIdx];
 
-      // Move player continuously forward
+      // Move player forward
       playerGroup.position.addScaledVector(currentDir, gameSpeed);
 
-      // Smooth Rotation Interpolation
+      // Rotate player heading smoothly
       playerGroup.rotation.y = THREE.MathUtils.lerp(playerGroup.rotation.y, targetRotationY, 0.15);
 
-      // Handle Lateral Lane Movement
+      // Lane displacement
       const perpDir = new THREE.Vector3(-currentDir.z, 0, currentDir.x);
       const targetLaneX = LANE_OFFSETS[currentLane];
-      
-      // Calculate offset relative to active direction
-      const currentLaneOffset = playerModel.position.dot(perpDir);
+      const currentLaneOffset = playerGroup.children[0] ? playerGroup.children[0].position.dot(perpDir) : 0;
       const laneDelta = (targetLaneX - currentLaneOffset) * 0.2;
-      playerModel.position.addScaledVector(perpDir, laneDelta);
+      
+      if (playerGroup.children[0]) {
+        playerGroup.children[0].position.addScaledVector(perpDir, laneDelta);
+      }
 
-      // Handle Jumping
-      if (isJumping) {
-        playerModel.position.y += jumpVelocity;
-        jumpVelocity -= 0.016; // Gravity factor
-        if (playerModel.position.y <= 0) {
-          playerModel.position.y = 0;
+      // Handle Jump Logic
+      if (isJumping && playerGroup.children[0]) {
+        playerGroup.children[0].position.y += jumpVelocity;
+        jumpVelocity -= 0.016;
+        if (playerGroup.children[0].position.y <= 0) {
+          playerGroup.children[0].position.y = 0;
           isJumping = false;
-          playAnimation('Run');
+          switchAnimation('Running');
         }
       }
 
-      // Handle Sliding
+      // Handle Slide Logic
       if (isSliding) {
-        playerModel.scale.y = 0.5;
         slideTimer--;
         if (slideTimer <= 0) {
-          playerModel.scale.y = 1.0;
           isSliding = false;
-          playAnimation('Run');
+          switchAnimation('Running');
         }
       }
 
-      // Turn Zone Intersection Check
+      // Coin Rotations & Collection
+      coinMeshes.forEach((coin, idx) => {
+        coin.rotation.z += 0.05;
+        if (playerGroup.position.distanceTo(coin.position) < 1.5) {
+          coins++;
+          document.getElementById('coins').innerText = coins;
+          scene.remove(coin);
+          coinMeshes.splice(idx, 1);
+        }
+      });
+
       checkTurnZones();
-
-      // Collision Detection with Obstacles
       checkCollisions();
-
-      // Smooth Camera Follow
       updateCamera();
 
-      // Dynamic Track Infinite Spawning
-      if (trackTiles.length < 12) {
-        spawnStraightTile();
-      }
+      // Keep generating track ahead
+      if (trackTiles.length < 12) spawnStraightTile();
 
-      // Score Increment & Difficulty Scaling
       score += 1;
       gameSpeed += 0.00003;
       document.getElementById('score').innerText = Math.floor(score / 5);
@@ -412,7 +367,8 @@
     }
 
     function checkTurnZones() {
-      const playerBB = new THREE.Box3().setFromObject(playerModel);
+      if (!playerGroup.children[0]) return;
+      const playerBB = new THREE.Box3().setFromObject(playerGroup.children[0]);
       turnZoneActive = false;
 
       for (let tile of trackTiles) {
@@ -421,7 +377,7 @@
             turnZoneActive = true;
             turnDirectionRequired = tile.userData.turnDir;
             const indicator = document.getElementById('turn-indicator');
-            indicator.innerText = `TURN ${turnDirectionRequired}! Swipe ${turnDirectionRequired}`;
+            indicator.innerText = `TURN ${turnDirectionRequired}! Swipe / Arrow Key`;
             indicator.style.display = 'block';
             break;
           }
@@ -434,60 +390,58 @@
     }
 
     function checkCollisions() {
-      const playerBB = new THREE.Box3().setFromObject(playerModel);
+      if (!playerGroup.children[0]) return;
+      const playerBB = new THREE.Box3().setFromObject(playerGroup.children[0]);
 
-      for (let i = obstacles.length - 1; i >= 0; i--) {
-        const obs = obstacles[i];
+      for (let obs of obstacles) {
         const obsBB = new THREE.Box3().setFromObject(obs);
-
         if (playerBB.intersectsBox(obsBB)) {
-          if (obs.userData.isJump && playerModel.position.y < 0.8) triggerGameOver();
+          if (obs.userData.isJump && playerGroup.children[0].position.y < 0.8) triggerGameOver();
           if (!obs.userData.isJump && !isSliding) triggerGameOver();
         }
       }
     }
 
     function updateCamera() {
-      // Calculate camera position relative to player and direction
       const cameraOffset = new THREE.Vector3(0, 5, 10).applyAxisAngle(
         new THREE.Vector3(0, 1, 0),
         targetRotationY
       );
 
-      const targetCamPos = playerGroup.position.clone().add(playerModel.position).add(cameraOffset);
+      const targetCamPos = playerGroup.position.clone().add(cameraOffset);
       camera.position.lerp(targetCamPos, 0.1);
 
-      const lookTarget = playerGroup.position.clone().add(playerModel.position).add(new THREE.Vector3(0, 1.5, 0));
+      const lookTarget = playerGroup.position.clone().add(new THREE.Vector3(0, 1.5, 0));
       camera.lookAt(lookTarget);
     }
 
     function triggerGameOver() {
       isGameOver = true;
+      switchAnimation('Death');
       document.getElementById('final-score').innerText = Math.floor(score / 5);
       document.getElementById('final-coins').innerText = coins;
       document.getElementById('game-over').style.display = 'block';
     }
 
     function resetGame() {
-      // Clear Track & Obstacles
       trackTiles.forEach(t => scene.remove(t));
       obstacles.forEach(o => scene.remove(o));
-      trackTiles.length = 0;
-      obstacles.length = 0;
+      coinMeshes.forEach(c => scene.remove(c));
+      trackTiles.length = 0; obstacles.length = 0; coinMeshes.length = 0;
 
-      // Reset State
       score = 0; coins = 0; gameSpeed = 0.35; headingIdx = 0; currentLane = 1;
       targetRotationY = 0; isGameOver = false; turnZoneActive = false;
       lastTileEndPosition.set(0, 0, 0); currentTileCount = 0;
 
       playerGroup.position.set(0, 0, 0);
       playerGroup.rotation.y = 0;
-      playerModel.position.set(0, 0, 0);
+      if (playerGroup.children[0]) playerGroup.children[0].position.set(0, 0, 0);
 
       document.getElementById('game-over').style.display = 'none';
       document.getElementById('score').innerText = '0';
       document.getElementById('coins').innerText = '0';
 
+      switchAnimation('Running');
       for (let i = 0; i < 8; i++) spawnStraightTile();
     }
 
@@ -497,7 +451,6 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     }
 
-    // Start Game on load
     init();
   </script>
 </body>
